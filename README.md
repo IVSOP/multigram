@@ -1,20 +1,89 @@
 # Multigram
 
-A self-hosted diagram library with draw.io, Excalidraw and Mermaid built in.
+A self-hosted diagram library with draw.io, Excalidraw and Mermaid support.
 
 ![Multigram showing six diagram thumbnails and three blueprints](docs/library.png)
 
-- Drag and drop files or start from scratch.
-- Group diagrams into albums called **blueprints**.
-- Share editable copies with optional passwords and expiration dates.
-- Keep editable files on disk in private, per-user libraries.
+## Features
 
-## Try it locally
+- Manage draw.io, Excalidraw and Mermaid in a self-hosted app.
+- Group diagrams into albums called **blueprints**.
+- Share diagrams or groups of diagrams through a single URL.
+
+## Try an example
 
 ```sh
 docker compose up
 ```
 
-[Open Multigram](http://127.0.0.1:5173) and sign in as `alice@example.test` with password `multigram`.
+Open Multigram at `http://127.0.0.1:5173`
 
-[Setup and deployment guide](docs/guide.md)
+User: `alice@example.test`
+
+Password: `multigram`
+
+## Production deployment
+
+This example uses [Docker Compose](compose.yaml) and Authentik at `auth.example.com`. Other URLs are also all set to examples
+
+### Sign-in with Authentik
+
+1. In the [Authentik blueprint](deploy/authentik.yaml), set `meta_launch_url` to `https://diagrams.example.com` and the redirect URI to `https://diagrams.example.com/auth/callback`.
+2. In Authentik, [import the blueprint](https://docs.goauthentik.io/customize/blueprints/#imported-flow) under **Blueprints → Import → File upload**.
+3. Copy the client secret from **Applications → Providers → Server Multigram** into `.env`.
+
+### Docker Compose
+
+Create `.env` next to `compose.yaml`.
+
+```dotenv
+COMPOSE_FILE=compose.yaml
+APP_URL=https://diagrams.example.com
+PUBLIC_URL=https://share.example.com
+OIDC_ISSUER=https://auth.example.com/application/o/multigram/
+OIDC_CLIENT_ID=server-multigram
+OIDC_CLIENT_SECRET='your-authentik-client-secret'
+```
+
+### Reverse proxy
+
+You’ll need two domains, one for the library and one for shared links. We recommend using a reverse proxy to provide HTTPS and forward each domain to the right port. This is the setup if you don't have the proxy inside docker:
+
+| Domain | Destination on the server |
+| --- | --- |
+| `diagrams.example.com` (library) | `http://127.0.0.1:8080` |
+| `share.example.com` (shared links) | `http://127.0.0.1:8081` |
+
+<details>
+<summary>Docker Compose example with Caddy</summary>
+
+Point both domains at your server and open ports 80 and 443. Save this as `compose.https.yaml` next to `compose.yaml` and set `COMPOSE_FILE=compose.yaml:compose.https.yaml` in `.env`.
+
+```yaml
+services:
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    networks: [default, shares]
+    volumes:
+      - certificates:/data
+    configs:
+      - source: sites
+        target: /etc/caddy/Caddyfile
+
+configs:
+  sites:
+    content: |
+      ${APP_URL} {
+          reverse_proxy multigram:8080
+      }
+      ${PUBLIC_URL} {
+          reverse_proxy public-proxy:3000
+      }
+
+volumes:
+  certificates:
+```
+
+</details>
