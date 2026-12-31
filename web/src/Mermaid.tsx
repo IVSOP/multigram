@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import mermaid from 'mermaid'
-import { rasterize, type EditorProps } from './Editor'
+import { rasterize, type EditorProps } from './EditorCanvas'
 
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' })
 let serial = 0
@@ -41,7 +41,10 @@ export default function Mermaid({ draft, capture, change }: EditorProps) {
           }),
       230,
     )
-    capture.current = async () => ({ source: code, preview: await rasterize(await render(code)) })
+    capture.current = async (includePreview) => ({
+      source: code,
+      preview: includePreview ? await rasterize(await render(code)) : undefined,
+    })
     return () => {
       live = false
       clearTimeout(timeout)

@@ -9,6 +9,7 @@ services:
       - ./web/package.json:/web/package.json:ro
       - ./web/package-lock.json:/web/package-lock.json:ro
       - ./web/index.html:/web/index.html:ro
+      - ./web/share.html:/web/share.html:ro
       - ./web/vite.config.ts:/web/vite.config.ts:ro
       - ./web/tsconfig.json:/web/tsconfig.json:ro
       - ./web/copy-fonts.mjs:/web/copy-fonts.mjs:ro

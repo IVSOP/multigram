@@ -12,9 +12,9 @@ docker compose up
 
 Open [Multigram](http://127.0.0.1:5173) after Vite starts. Click **Sign in locally** and use `alice@example.test` or `bob@example.test` with password `multigram`. Use a private browser window to test the second account. No Authentik setup, tunnel, local toolchain or `.env` file is needed.
 
-[Compose loads the development override automatically](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/). It runs [Dex](https://dexidp.io/) on loopback port 5556 for real OIDC sign-in with disposable identities, Vite on 5173 and the share proxy on 8081. The first run downloads images and dependencies, builds the viewer, then compiles Rust. Wait for Vite's ready message. The `web-build` job should exit with code 0.
+[Compose loads the development override automatically](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/). It runs [Dex](https://dexidp.io/) on loopback port 5556 for real OIDC sign-in with disposable identities, Vite on 5173 and the share proxy on 8081. The first run downloads images and dependencies, builds the share page, then compiles Rust. Wait for Vite's ready message. The `web-build` job should exit with code 0.
 
-- Vite hot reloads the private app. Rebuild the static share viewer with `docker compose run --rm --no-deps web-build` while the stack is stopped, or stop and start the stack.
+- Vite hot reloads the private app. Rebuild the static share page with `docker compose run --rm --no-deps web-build` while the stack is stopped, or stop and start the stack.
 - Use `docker compose up --watch` to recompile on Rust source changes, or run `docker compose restart multigram` after edits. Restarting Rust clears sessions.
 - Test links in a private window on the same machine. All published ports bind to loopback. Keep this stack local because the test passwords are public.
 - Development files live under `./data` on the host. The catalog is in `./data/catalog.json` and the editable sources and previews are in `./data/diagrams/`. This directory is excluded from Git and Docker builds. Keep it separate from production data. On a new machine you can create it with `mkdir -m 700 data` before the first start to run the server as your own UID.
@@ -25,31 +25,35 @@ Open [Multigram](http://127.0.0.1:5173) after Vite starts. Click **Sign in local
 - Choose **New diagram** to start from scratch. To import, drop one or more files onto the library or an open blueprint, or click **Import** and browse. Multigram detects draw.io XML, Excalidraw JSON and Mermaid source, including files with unfamiliar extensions. If the format is unclear, choose an editor. The import dialog shows the current per-file limit.
 - Imported diagrams open as drafts. Use **Save** to keep each one and **Next file** to continue a batch. Returning to the library ends the batch. The download button exports the editable source.
 - In **Blueprints**, create an album and select its diagrams. Creating a diagram inside a blueprint adds it on its first save. Removing an album keeps its diagrams.
-- Only the owner can write. Saves are explicit. If two tabs edit the same revision, the first save succeeds and the other receives a conflict with **Save as a copy**. Stale blueprint edits and deletes are also rejected.
+- Only the owner can save from the private library. Saves are explicit. If two tabs edit the same revision, the first save succeeds and the other receives a conflict with **Save as a copy**. Stale blueprint edits and deletes are also rejected.
 
 ## Share a diagram or blueprint
 
 1. Click **Share**. Keep **Never**, choose **1 day**, **7 days**, **30 days**, **3 months** or **1 year**, or enter a custom date and time in your local time zone.
-2. Optionally add a password and a short description for viewers. A protected link hides titles, descriptions and previews until the guest enters the password.
+2. Optionally add a password and a short description for viewers. A protected link hides titles, descriptions and files until the guest enters the password.
 3. Click **Create link** and copy the URL while it is visible. Send the password separately. If you lose either, revoke the link and create another.
 
-Guests see the latest saved PNG previews. They can copy those images. Only the first page of a draw.io diagram appears. Blueprint links include diagrams added later. Guests cannot edit or access the original files.
+A link opens the latest saved diagram in its editor. **Sharing gives recipients the complete file**, including all draw.io pages, hidden layers and embedded data. A blueprint includes diagrams added later. Use the title menu or arrows to switch diagrams.
 
-Use **Shared links** to search by title or description and revoke access. Revocation and expiration block subsequent requests, including visits by guests who already entered a password. Guests keep any images they already received.
+Everyone who opens a link, including the owner, edits a temporary copy in that tab. Use **Download copy** or **Ctrl/Cmd+S** to keep a `.drawio`, `.excalidraw` or `.mmd` file before switching diagrams or closing the tab. The share page has no way to save to Multigram.
+
+Use **Shared links** to search by title or description and revoke access. Revocation and expiration block further requests, including visits by guests who already entered a password. Guests can keep files they have already opened or downloaded.
+
+**Upgrading from PNG shares?** Back up the data directory first. The first startup retires all preview-only links and their access grants so existing recipients never gain source access automatically. Your library, blueprints and thumbnails stay intact. Create new links for the files you want to share.
 
 ## Bundled editors
 
 All three editors run in the browser and load from Multigram on demand. No editor needs its own container, hostname or port. The frontend bundles Mermaid and Excalidraw from the npm lockfile, including local Excalidraw fonts.
 
-Docker copies draw.io's static files from a pinned image at build time. The signed-in app loads them in a sandboxed iframe and sends the current diagram over a private message channel. The editor cannot access the parent page or library session. Only the private listener serves the editor. Features requiring draw.io's server, such as server-side export, are unavailable.
+Docker copies draw.io's static files from a pinned image at build time. The library and share page each load draw.io in a sandboxed iframe. The parent sends the current diagram over a private message channel. The editor cannot access the parent page, link credentials or library session. Features requiring draw.io's server, such as server-side export, are unavailable.
 
 The first open downloads about 6 MB of compressed editor scripts from Multigram. The app fetches the four largest scripts in parallel and checks their build hashes. It passes the verified bytes to each new sandbox so the browser can reuse its HTTP cache across diagrams. Only these exact scripts can run inline in the frame. If startup stalls, **Retry** reloads the frame without closing the draft.
 
-Leave `DRAWIO_URL` unset to use the bundled editor. Remove any old value from your shell or Compose `.env`. You can override it with a trusted external embed URL on a separate origin. That editor will receive the XML of each draw.io file you open.
+Leave `DRAWIO_URL` unset to use the bundled editor. Remove any old value from your shell or Compose `.env`. You can override it with a trusted external embed URL on a separate origin. That editor will receive the XML of files you open in the private library. Share links always use the bundled editor.
 
 ## Browser tests
 
-Start the local development stack on its default ports. In another terminal, run the Firefox and Chromium tests below. Both use the local Bob account. The draw.io test discards its drafts. The sharing test creates and removes its own sample diagram.
+Start the local development stack on its default ports. In another terminal, run the Firefox and Chromium tests below. Both use the local Bob account. The draw.io test discards its drafts. The sharing tests create and remove sample diagrams and blueprints, verify native downloads in all three editors and check the owner’s originals after editing through a link.
 
 ```sh
 cd web
@@ -69,9 +73,7 @@ Compose file. Follow its README to deploy. Development data and secrets stay out
 of the image.
 
 The IVCR stack uses its own `multigram-public-proxy:3000` tunnel origin.
-Keep its Caddyfile in sync with [deploy/Caddyfile](../deploy/Caddyfile). If a
-build changes the viewer asset names, update the proxy allowlist and run
-the sharing tests before upgrading.
+Keep its Caddyfile in sync with [deploy/Caddyfile](../deploy/Caddyfile). Deploy the updated proxy configuration with the new image so all three editors load on the public hostname.
 
 ## Standalone server deployment
 
@@ -98,7 +100,7 @@ docker compose -f compose.yaml -f compose.server.yaml up -d --build
 
 Explicit `-f` arguments skip the development override and Dex. The server overlay removes host port bindings. With just the base file, `docker compose -f compose.yaml up -d --build` binds the library to loopback port 8080 and the public proxy to loopback port 8081. For a local setup use `APP_URL=http://localhost:8080`, `PUBLIC_URL=http://localhost:8081` and register `http://localhost:8080/auth/callback`. A reachable OIDC provider is still required.
 
-The share proxy must forward `POST /api/unlock` to port 8081 for password checks. Keep the browser origin equal to `PUBLIC_URL` and preserve the `Origin` and `X-Share-Access` headers. Recreate the proxy when updating its Caddyfile.
+The share proxy serves the share page, editor assets and authorized files from port 8081. Its only allowed POST is `/api/unlock` for password checks. Keep the browser origin equal to `PUBLIC_URL` and preserve the `Origin` and `X-Share-Access` headers. Recreate the proxy when updating its Caddyfile.
 
 Check the proxy health with `docker compose ps`. Only its local health check can use `/healthz` through Caddy. Sign in with two different users to check isolation. Open a password-protected link off the private network, then revoke it and reload. The public hostname should return 404 for `/`, `/healthz`, `/api/library`, `/auth/login` and `/drawio/editor`.
 
@@ -110,7 +112,7 @@ The owner key combines OIDC issuer and subject. Changing either creates a differ
 
 Share URLs contain random keys. Multigram stores a digest of each key and hashes optional passwords with Argon2id. After eight failed attempts on a link within a minute, guests must wait before retrying. Unlocking grants access to that link in the current tab for up to an hour. Reloading the page or restarting the server requires the password again.
 
-Existing links keep their original access and expiration. Before downgrading to a release without password support, revoke all password-protected links, including expired ones. Older versions cannot read a catalog containing protected grants.
+Before downgrading to a release without password support, revoke all password-protected links, including expired ones. Older versions cannot read a catalog containing protected grants.
 
 ## Backend logs
 

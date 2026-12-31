@@ -4,7 +4,7 @@ use base64::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{Cursor, Write},
     path::{Path, PathBuf},
@@ -84,6 +84,9 @@ pub struct Link {
     pub description: String,
     #[serde(default)]
     pub protected: bool,
+    // Missing on links issued when only a raster preview was shared.
+    #[serde(default, rename = "includeSource")]
+    pub include_source: bool,
 }
 
 // Keep the hash outside Library, which is serialized for the owner. Old
@@ -136,6 +139,22 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    // Never silently expand a preview link to include editable files.
+    fn retire_preview_links(&mut self) -> usize {
+        let mut retired = HashSet::new();
+        for lib in self.users.values_mut() {
+            lib.links.retain(|link| {
+                if !link.include_source {
+                    retired.insert(link.id);
+                }
+                link.include_source
+            });
+        }
+        self.grants
+            .retain(|_, Grant(_, id, _)| !retired.contains(id));
+        retired.len()
+    }
+
     pub fn lookup(&self, key: &str) -> ApiResult<(&Library, &Link, Option<&str>)> {
         let Grant(owner, id, hash) = self.grants.get(&digest(key)).ok_or(Error::Missing)?;
         let lib = self.users.get(owner).ok_or(Error::Missing)?;
@@ -144,7 +163,7 @@ impl Catalog {
             .iter()
             .find(|l| l.id == *id && l.expires.is_none_or(|t| t > now()))
             .ok_or(Error::Missing)?;
-        if link.protected != hash.is_some() {
+        if !link.include_source || link.protected != hash.is_some() {
             return Err(Error::Missing);
         }
         Ok((lib, link, hash.as_deref()))
@@ -182,7 +201,7 @@ pub struct Store {
     _lock: File,
 }
 
-fn replace(path: &Path, data: &[u8]) -> ApiResult<()> {
+fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap();
     let mut tmp = NamedTempFile::new_in(dir)?;
     tmp.write_all(data)?;
@@ -201,11 +220,17 @@ impl Store {
             .open(root.join(".lock"))?;
         lock.try_lock().context("Data directory already in use")?;
         let path = root.join("catalog.json");
-        let catalog: Catalog = if path.try_exists()? {
-            serde_json::from_reader(File::open(path)?)?
+        let mut catalog: Catalog = if path.try_exists()? {
+            serde_json::from_reader(File::open(&path)?)?
         } else {
             Catalog::default()
         };
+        let retired = catalog.retire_preview_links();
+        if retired > 0 {
+            replace(&path, &serde_json::to_vec_pretty(&catalog)?)?;
+            File::open(root)?.sync_all()?;
+            tracing::info!(retired, "Retired preview-only share links");
+        }
         Ok(Self {
             root: root.to_owned(),
             catalog: Mutex::new(catalog),
@@ -326,8 +351,7 @@ pub fn clean(s: String) -> ApiResult<String> {
     Ok(s.into())
 }
 
-// Only raster pixels reach share viewers. Drop text chunks (including any
-// embedded diagram XML), animation and other metadata supplied by the editor.
+// Keep library thumbnails free of embedded XML, animation and metadata.
 fn canonical_png(data: &str, max_preview_mib: usize) -> ApiResult<Vec<u8>> {
     fn invalid<E>(_: E) -> Error {
         Error::Invalid("Invalid or oversized PNG preview")

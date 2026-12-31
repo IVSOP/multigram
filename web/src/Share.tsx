@@ -64,6 +64,7 @@ export function Share({
     try {
       const result = await api<{ url: string; link: Link }>('/api/links', {
         target: target.id,
+        includeSource: true,
         expires: time ? Math.floor(time.getTime() / 1000) : null,
         password: password || undefined,
         description: description.trim(),
@@ -87,11 +88,12 @@ export function Share({
     >
       <h3 className="truncate font-semibold">{target.title}</h3>
       <p className="mt-1 mb-5 text-sm text-gray-500">
+        Anyone with access can edit and download a copy. Your originals stay unchanged.
         {'members' in target
-          ? 'View only. Includes every diagram in this blueprint, even ones added later.'
-          : 'View only. Visitors see the latest saved preview.'}
+          ? ' Includes every diagram in this blueprint, even ones added later.'
+          : ''}
         {('members' in target || target.kind === 'drawio') &&
-          ' Only the first page of a draw.io file is shown.'}
+          ' All pages and hidden layers are included.'}
       </p>
       {!created ? (
         <form

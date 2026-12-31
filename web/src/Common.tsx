@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
-import { X, ArrowRight, LockKeyhole, Eye, EyeOff } from 'lucide-react'
+import { X, ArrowRight, Eye, EyeOff } from 'lucide-react'
 import { kinds, tools, type Kind } from './api'
 
 export function Brand() {
@@ -81,35 +81,6 @@ export function Starters({ select }: { select: (kind: Kind) => void }) {
         </button>
       ))}
     </div>
-  )
-}
-
-export function SignIn() {
-  const local = import.meta.env.DEV && import.meta.env.VITE_DEV_ORIGIN
-  return (
-    <main className="center dots min-h-dvh p-5">
-      <div className="signin">
-        <Brand />
-        <div className="login-art dots excalidraw">
-          <Sample kind="excalidraw" />
-        </div>
-        <h1>Your diagram library</h1>
-        <p className="my-3 text-gray-500">
-          Create diagrams, organize blueprints and share your work.
-        </p>
-        {local && (
-          <p className="mt-4 rounded-lg bg-violet-50 p-3 text-sm text-violet-950">
-            Use <strong>alice@example.test</strong> or <strong>bob@example.test</strong> with
-            password <strong>multigram</strong>.
-          </p>
-        )}
-        <a className="btn primary mt-6 w-full" href="/auth/login">
-          <LockKeyhole />
-          {local ? 'Sign in locally' : 'Sign in with Authentik'}
-          <ArrowRight className="ml-auto" />
-        </a>
-      </div>
-    </main>
   )
 }
 

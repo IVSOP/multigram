@@ -35,22 +35,30 @@ pub fn routers(app: Shared) -> (Router, Router) {
         .route("/api/links", post(share))
         .route("/api/links/{id}", delete(revoke))
         .route_service("/", ServeFile::new(app.cfg.web_dir.join("index.html")))
+        .nest_service("/library", ServeDir::new(app.cfg.web_dir.join("library")))
         .nest_service(
             "/excalidraw",
             ServeDir::new(app.cfg.web_dir.join("excalidraw")),
         );
-    // The only public POST checks a password. No owner sessions, edits or sources.
+    // An owner opening a share uses this same listener. It has no write or library routes.
     let public = Router::new()
         .route_service(
             "/share/{key}",
-            ServeFile::new(app.cfg.web_dir.join("index.html")),
+            ServeFile::new(app.cfg.web_dir.join("share.html")),
+        )
+        .nest_service(
+            "/editor/excalidraw/fonts",
+            ServeDir::new(app.cfg.web_dir.join("excalidraw/fonts")),
         )
         .route(
             "/api/unlock",
             post(unlock).layer(DefaultBodyLimit::max(4096)),
         )
         .route("/api/share/{key}", get(public_info))
-        .route("/api/share/{key}/{id}", get(public_preview));
+        .route("/api/share/{key}/{id}", get(public_source))
+        // Apply the public origin and cache policy to unmatched requests too,
+        // even after merging the editor's static asset router.
+        .fallback(|| async { StatusCode::NOT_FOUND });
     let common = |r: Router<Shared>, frames: String, origin: &url::Url| {
         r.route("/healthz", get(|| async { "ok" }))
             .nest_service("/assets", ServeDir::new(app.cfg.web_dir.join("assets")))
@@ -66,14 +74,18 @@ pub fn routers(app: Shared) -> (Router, Router) {
             url.origin().ascii_serialization(),
             &app.cfg.app_url,
         ),
-        None => {
-            common(library, "'self'".into(), &app.cfg.app_url).merge(drawio::router(app.clone()))
-        }
+        None => common(library, "'self'".into(), &app.cfg.app_url)
+            .merge(drawio::router(&app, drawio::Scope::Library)),
     };
     (
         logging::requests(library, "private"),
         logging::requests(
-            common(public, "'none'".into(), &app.cfg.public_url),
+            common(
+                public,
+                format!("{}editor/drawio/editor", app.cfg.public_url),
+                &app.cfg.public_url,
+            )
+            .merge(drawio::router(&app, drawio::Scope::Share)),
             "public",
         ),
     )
@@ -283,6 +295,8 @@ async fn remove(
 #[derive(Deserialize)]
 struct ShareInput {
     target: Uuid,
+    #[serde(default, rename = "includeSource")]
+    include_source: bool,
     expires: Option<u64>,
     password: Option<String>,
     #[serde(default)]
@@ -293,6 +307,12 @@ async fn share(
     user: User,
     Json(input): Json<ShareInput>,
 ) -> ApiResult<Json<Value>> {
+    // Old tabs still advertise a preview. Require the new sharing contract.
+    if !input.include_source {
+        return Err(Error::Invalid(
+            "Reload Multigram to share the original file.",
+        ));
+    }
     let url = app.cfg.public_url.clone();
     let description = input.description.trim().to_owned();
     if description.chars().count() > 500 {
@@ -319,6 +339,7 @@ async fn share(
                 expires: input.expires,
                 description,
                 protected: hash.is_some(),
+                include_source: true,
             };
             c.grants.insert(digest(&key), Grant(user.id, link.id, hash));
             lib.links.insert(0, link.clone());
@@ -365,7 +386,7 @@ async fn public_info(
             let (link, title, items) = c.shared(&key, session)?;
             let diagrams: Vec<_> = items
                 .iter()
-                .map(|d| json!({"id": d.id, "title": d.title}))
+                .map(|d| json!({"id": d.id, "title": d.title, "kind": d.kind}))
                 .collect();
             let mut info = json!({"title": title, "diagrams": diagrams});
             if !link.description.is_empty() {
@@ -377,7 +398,7 @@ async fn public_info(
     .await
 }
 
-async fn public_preview(
+async fn public_source(
     State(app): State<Shared>,
     Path((key, id)): Path<(String, Uuid)>,
     headers: HeaderMap,
@@ -390,9 +411,19 @@ async fn public_preview(
                 .into_iter()
                 .find(|d| d.id == id)
                 .ok_or(Error::Missing)?;
-            s.file(diagram, true)
+            s.file(diagram, false)
         })
     })
     .await
-    .map(image)
+    .map(|source| {
+        // Imported XML or text must never be treated as an active document.
+        (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CONTENT_DISPOSITION, "attachment"),
+            ],
+            source,
+        )
+            .into_response()
+    })
 }

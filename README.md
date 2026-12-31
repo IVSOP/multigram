@@ -6,7 +6,7 @@ A self-hosted diagram library with draw.io, Excalidraw and Mermaid built in.
 
 - Drag and drop files or start from scratch.
 - Group diagrams into albums called **blueprints**.
-- Share read-only links with optional passwords and expiration dates.
+- Share editable copies with optional passwords and expiration dates.
 - Keep editable files on disk in private, per-user libraries.
 
 ## Try it locally

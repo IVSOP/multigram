@@ -18,7 +18,7 @@ function localFonts(check = true) {
         return
       const local = code.replace(
         /("ASSETS_FALLBACK_URL",\s*)`https:\/\/esm\.sh\/.*?\/dist\/prod\/`/g,
-        '$1new URL("/excalidraw/",window.location.origin).href',
+        '$1new URL(window.EXCALIDRAW_ASSET_PATH || "/excalidraw/",window.location.origin).href',
       )
       if (local !== code) replaced = true
       return local
@@ -57,7 +57,18 @@ export default defineConfig({
   ],
   // Prebundle Excalidraw with its CommonJS dependencies and use local fonts in dev too.
   optimizeDeps: { rolldownOptions: { plugins: [localFonts(false)] } },
-  build: { chunkSizeWarningLimit: 3000 },
+  build: {
+    chunkSizeWarningLimit: 3000,
+    // The owner entry is served only by the library listener. Both pages can
+    // load the same editor chunks, fonts and styles from /assets.
+    rolldownOptions: {
+      input: { library: 'index.html', share: 'share.html' },
+      output: {
+        entryFileNames: (chunk) =>
+          chunk.name === 'library' ? 'library/[name]-[hash].js' : 'assets/[name]-[hash].js',
+      },
+    },
+  },
   server: {
     host: '127.0.0.1',
     proxy: Object.fromEntries(

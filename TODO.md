@@ -1,6 +1,3 @@
-# Writable share links
+# Collaboration
 
-- [ ] Let owners opt into **Can edit** for individual diagrams. Keep new links read-only by default and existing links read-only.
-- [ ] Decide whether editing requires sign-in and how editable blueprints should handle new members.
-- [ ] Limit source access and saves to the shared diagram. Recheck permissions, password access, expiration and revocation on every request.
-- [ ] Use revision checks for concurrent edits. The first save wins. Let the other editor download their draft before reloading.
+- [ ] If users need to save changes together, design separate signed-in invitations with revision checks and conflict recovery. Keep public links local-only for everyone, including owners.

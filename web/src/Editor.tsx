@@ -1,207 +1,7 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, Download, Save, LoaderCircle } from 'lucide-react'
 import { api, ApiError, download, tools, type Diagram, type Draft } from './api'
-
-const Sketch = lazy(() => import('./Sketch'))
-const Mermaid = lazy(() => import('./Mermaid'))
-export interface Snapshot {
-  source: string
-  preview: string
-}
-export interface EditorProps {
-  draft: Draft
-  capture: React.MutableRefObject<(() => Promise<Snapshot>) | null>
-  change: () => void
-}
-
-// Rasterize in an image context. No imported SVG markup enters the page DOM.
-export async function rasterize(url: string): Promise<string> {
-  const img = new Image()
-  img.src = url
-  await img.decode()
-  if (!img.naturalWidth || !img.naturalHeight) throw Error('The preview is empty.')
-  const scale = Math.min(2, 2400 / Math.max(img.naturalWidth, img.naturalHeight))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
-  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
-  const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-  return canvas.toDataURL('image/png').split(',')[1]
-}
-
-// Opaque iframes cannot reuse each other's HTTP cache. Fetch only local
-// draw.io bundles. Their build hashes pin the bytes and version the cache.
-function serveScripts(port: MessagePort, signal: AbortSignal) {
-  port.onmessage = async ({ data }) => {
-    const { path, integrity } = data ?? {}
-    if (
-      typeof path !== 'string' ||
-      !/^js\/[a-z0-9-]+\.min\.js$/.test(path) ||
-      typeof integrity !== 'string' ||
-      !/^sha256-[a-zA-Z0-9+/]{43}=$/.test(integrity)
-    )
-      return
-    try {
-      const response = await fetch('/drawio/' + path + '?v=' + encodeURIComponent(integrity), {
-        cache: 'force-cache',
-        credentials: 'omit',
-        redirect: 'error',
-        integrity,
-        signal,
-      })
-      if (!response.ok) throw Error()
-      const bytes = await response.arrayBuffer()
-      port.postMessage({ path, bytes }, [bytes])
-    } catch {
-      // Let draw.io retry through its normal script loader.
-      if (!signal.aborted) port.postMessage({ path })
-    }
-  }
-}
-
-function Drawio({
-  draft,
-  capture,
-  change,
-  base,
-  save,
-}: EditorProps & { base: string; save: () => void }) {
-  const frame = useRef<HTMLIFrameElement>(null)
-  const [ready, setReady] = useState(false)
-  const [slow, setSlow] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const url = new URL(base, window.location.origin)
-  const origin = url.origin
-  const bundled = origin === window.location.origin
-  url.search = new URLSearchParams({
-    embed: '1',
-    proto: 'json',
-    spin: '1',
-    libraries: '1',
-    noSaveBtn: '1',
-    noExitBtn: '1',
-    saveAndExit: '0',
-    offline: '1',
-    stealth: '1',
-    pwa: '0',
-    plugins: '0',
-    ui: 'min',
-    dark: '0',
-  }).toString()
-  if (bundled) url.searchParams.set('mgCache', '1')
-  const onSave = useRef(save)
-  onSave.current = save
-  useLayoutEffect(() => {
-    // The local editor runs without same-origin access. Its bootstrap transfers
-    // a port scoped to that document before draw.io sends the init event.
-    const controller = new AbortController()
-    let port: MessagePort | undefined
-    const post = (msg: unknown) => {
-      const json = JSON.stringify(msg)
-      if (bundled) port?.postMessage(json)
-      else frame.current?.contentWindow?.postMessage(json, origin)
-    }
-    let pending: ((s: Snapshot) => void) | undefined
-    let timeout: number
-    const slowTimer = window.setTimeout(() => setSlow(true), 12000)
-    function receive(e: MessageEvent) {
-      if (
-        e.origin !== (bundled ? 'null' : origin) ||
-        e.source !== frame.current?.contentWindow ||
-        typeof e.data !== 'string'
-      )
-        return
-      if (bundled && !port) {
-        if (e.data === 'multigram:drawio' && e.ports.length === 1) {
-          port = e.ports[0]
-          serveScripts(port, controller.signal)
-        }
-        return
-      }
-      let msg
-      try {
-        msg = JSON.parse(e.data)
-      } catch {
-        return
-      }
-      switch (msg?.event) {
-        case 'init':
-          post({ action: 'load', xml: draft.source, autosave: 1, title: draft.title })
-          break
-        case 'load':
-          clearTimeout(slowTimer)
-          setReady(true)
-          capture.current = () =>
-            new Promise<Snapshot>((resolve, reject) => {
-              pending = resolve
-              timeout = window.setTimeout(() => {
-                pending = undefined
-                reject(Error('draw.io did not return a preview. Please retry.'))
-              }, 20000)
-              post({
-                action: 'export',
-                format: 'png',
-                background: '#ffffff',
-                scale: 1.5,
-                border: 20,
-              })
-            })
-          break
-        case 'autosave':
-          change()
-          break
-        case 'save':
-          onSave.current()
-          break
-        case 'export':
-          if (pending && msg.xml && msg.data) {
-            clearTimeout(timeout)
-            pending({ source: msg.xml, preview: msg.data })
-            pending = undefined
-          }
-      }
-    }
-    window.addEventListener('message', receive)
-    return () => {
-      controller.abort()
-      port?.close()
-      clearTimeout(slowTimer)
-      clearTimeout(timeout)
-      window.removeEventListener('message', receive)
-      capture.current = null
-    }
-  }, [bundled, origin, draft, capture, change, attempt])
-  return (
-    <div className="relative h-full">
-      {!ready && (
-        <div className="absolute inset-0 grid place-content-center justify-items-center gap-4 bg-white">
-          <p role="status">{slow ? 'draw.io is taking longer than usual.' : 'Loading draw.io…'}</p>
-          {slow && (
-            <button
-              className="btn"
-              onClick={() => {
-                setSlow(false)
-                setAttempt((n) => n + 1)
-              }}
-            >
-              Retry
-            </button>
-          )}
-        </div>
-      )}
-      <iframe
-        key={attempt}
-        ref={frame}
-        title="draw.io"
-        sandbox={bundled ? 'allow-scripts allow-downloads allow-modals' : undefined}
-        src={url.href}
-        className="h-full w-full border-0"
-      />
-    </div>
-  )
-}
+import { EditorCanvas, rasterize, useEditorKeys, type Capture } from './EditorCanvas'
 
 export default function Editor({
   draft,
@@ -216,7 +16,7 @@ export default function Editor({
 }) {
   const [title, setTitle] = useState(draft.title)
   const [doc, setDoc] = useState(draft.diagram)
-  const capture = useRef<EditorProps['capture']['current']>(null)
+  const capture = useRef<Capture | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [conflict, setConflict] = useState(false)
@@ -238,11 +38,12 @@ export default function Editor({
     setError('')
     const start = edits.current
     try {
-      const { source, preview } = await capture.current()
+      const { source, preview } = await capture.current(action !== 'download')
       if (action === 'download') {
         download(title, draft.kind, source)
         return
       }
+      if (!preview) throw Error('The editor could not create a preview.')
       const original = action === 'copy' ? undefined : doc
       const nextTitle = action === 'copy' ? title.slice(0, 110) + ' (copy)' : title
       const png = draft.kind === 'drawio' ? await rasterize(preview) : preview
@@ -269,26 +70,7 @@ export default function Editor({
       working.current = false
     }
   }
-  useEffect(() => {
-    function before(e: BeforeUnloadEvent) {
-      if (dirty || busy) {
-        e.preventDefault()
-        e.returnValue = true
-      }
-    }
-    function key(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault()
-        void run('save')
-      }
-    }
-    window.addEventListener('beforeunload', before)
-    window.addEventListener('keydown', key, true)
-    return () => {
-      window.removeEventListener('beforeunload', before)
-      window.removeEventListener('keydown', key, true)
-    }
-  })
+  useEditorKeys(dirty || busy, () => void run('save'))
   function leave(next: boolean) {
     if (dirty && !confirm('Discard unsaved changes?')) return
     close(next)
@@ -365,15 +147,7 @@ export default function Editor({
         </div>
       )}
       <div className="min-h-0 flex-1">
-        <Suspense fallback={<div className="center">Loading editor…</div>}>
-          {draft.kind === 'drawio' ? (
-            <Drawio {...props} base={base} save={() => run('save')} />
-          ) : draft.kind === 'excalidraw' ? (
-            <Sketch {...props} />
-          ) : (
-            <Mermaid {...props} />
-          )}
-        </Suspense>
+        <EditorCanvas {...props} base={base} onSave={() => void run('save')} />
       </div>
     </main>
   )

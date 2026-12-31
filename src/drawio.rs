@@ -1,6 +1,6 @@
 use crate::{Shared, auth::User};
 use axum::{
-    Extension, Router,
+    Router,
     extract::{Request, State},
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
@@ -11,36 +11,48 @@ use tower_http::services::{ServeDir, ServeFile};
 
 pub const PATH: &str = "/drawio/editor";
 
-pub fn router(app: Shared) -> Router {
+pub enum Scope {
+    Library,
+    Share,
+}
+
+pub fn router(app: &Shared, scope: Scope) -> Router {
     let dir = &app.cfg.drawio_dir;
-    // These hashes cover just the four scripts sent via the parent cache.
-    // Older asset builds use the original URL-based script loader.
+    let (prefix, origin) = match scope {
+        Scope::Library => ("/drawio", &app.cfg.app_url),
+        Scope::Share => ("/editor/drawio", &app.cfg.public_url),
+    };
+    let assets = format!("{origin}{}/", &prefix[1..]);
     let hashes = std::fs::read_to_string(dir.join("script-hashes")).unwrap_or_default();
-    // Keep the entry document outside the static asset tree. Only this route
-    // can start the editor, and the share listener never mounts these routes.
-    let assets = ServeDir::new(dir.join("static"))
+    let policy = format!(
+        "sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; \
+         script-src {assets} {hashes} 'wasm-unsafe-eval'; style-src 'unsafe-inline' {assets}; \
+         img-src {assets} blob: data:; font-src {assets} data:; connect-src {assets} data: blob:; \
+         worker-src {assets} blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+    );
+    // This document contains no diagram or credentials. Only the embedding
+    // page fetches the source, then sends it over the sandbox's message port.
+    let entry = get_service(ServeFile::new(dir.join("index.html"))).layer(
+        middleware::from_fn_with_state(HeaderValue::from_str(&policy).unwrap(), document),
+    );
+    let entry = match scope {
+        Scope::Library => entry.layer(middleware::from_extractor_with_state::<User, _>(
+            app.clone(),
+        )),
+        Scope::Share => entry,
+    };
+    let files = ServeDir::new(dir.join("static"))
         .append_index_html_on_directories(false)
         .precompressed_br()
         .precompressed_gzip();
     let editor = Router::new()
-        .fallback_service(assets)
+        .fallback_service(files)
         .layer(middleware::from_fn(asset_headers))
-        .route(
-            "/editor",
-            get_service(ServeFile::new(dir.join("index.html")))
-                .layer(middleware::from_fn_with_state(app.clone(), document)),
-        )
-        .route_layer(Extension(hashes));
-    Router::new().nest("/drawio", editor)
+        .route("/editor", entry);
+    Router::new().nest(prefix, editor)
 }
 
-async fn document(
-    State(app): State<Shared>,
-    Extension(hashes): Extension<String>,
-    _user: User,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn document(State(policy): State<HeaderValue>, req: Request, next: Next) -> Response {
     if req
         .headers()
         .get("sec-fetch-dest")
@@ -51,14 +63,7 @@ async fn document(
     }
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    let assets = format!("{}drawio/", app.cfg.app_url);
-    let policy = format!(
-        "sandbox allow-scripts allow-downloads allow-modals; default-src 'none'; \
-         script-src {assets} {hashes} 'wasm-unsafe-eval'; style-src 'unsafe-inline' {assets}; \
-         img-src {assets} blob: data:; font-src {assets} data:; connect-src {assets} data: blob:; \
-         worker-src {assets} blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-    );
-    h.insert(header::CONTENT_SECURITY_POLICY, policy.parse().unwrap());
+    h.insert(header::CONTENT_SECURITY_POLICY, policy);
     h.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),

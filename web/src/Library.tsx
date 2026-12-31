@@ -324,7 +324,9 @@ export default function LibraryView({ home, refresh, edit, logout, batch, setBat
             )}
           </div>
           {sharing && (
-            <p className="subtitle">Manage read-only access to diagrams and blueprints.</p>
+            <p className="subtitle">
+              People with a link can edit and download copies. Your originals stay unchanged.
+            </p>
           )}
           {albums && (
             <p className="subtitle">

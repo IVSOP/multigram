@@ -6,7 +6,7 @@ import {
   getSceneVersion,
 } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
-import type { EditorProps } from './Editor'
+import type { EditorProps } from './EditorCanvas'
 
 export default function Sketch({ draft, change, capture }: EditorProps) {
   const initialData = useMemo(
@@ -24,8 +24,9 @@ export default function Sketch({ draft, change, capture }: EditorProps) {
         const state = getSceneVersion(elements) + '|' + appState.viewBackgroundColor
         if (previous.current !== null && state !== previous.current) change()
         previous.current = state
-        capture.current = async () => {
+        capture.current = async (includePreview) => {
           const source = serializeAsJSON(elements, appState, files, 'local')
+          if (!includePreview) return { source }
           const canvas = await exportToCanvas({
             elements: elements.filter((e) => !e.isDeleted),
             appState: { ...appState, exportBackground: true, exportWithDarkMode: false },

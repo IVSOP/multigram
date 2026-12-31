@@ -108,7 +108,7 @@ async fn link(r: &Router, target: &str) -> (String, String) {
         "alice",
         "POST",
         "/api/links",
-        json!({"target":target}),
+        json!({"includeSource":true,"target":target}),
         200,
     )
     .await;
@@ -223,7 +223,15 @@ async fn users_are_isolated_and_the_public_listener_has_no_owner_routes() {
     );
     get(&app, "bob", &path, 404).await;
     get(&app, "bob", &format!("/api/preview/{id}"), 404).await;
-    call(&app, "bob", "POST", "/api/links", json!({"target":id}), 404).await;
+    call(
+        &app,
+        "bob",
+        "POST",
+        "/api/links",
+        json!({"includeSource":true,"target":id}),
+        404,
+    )
+    .await;
     call(
         &app,
         "bob",
@@ -315,23 +323,26 @@ async fn links_are_scoped_revocable_and_expire_on_every_request() {
     let view = get(&public, "", &path, 200).await;
     assert_eq!(
         view,
-        json!({"title":"Flow","diagrams":[{"id":id,"title":"Flow"}]})
+        json!({"title":"Flow","diagrams":[{"id":id,"title":"Flow","kind":"mermaid"}]})
     );
-    let image = format!("{path}/{id}");
-    assert_eq!(get(&public, "", &image, 200).await, "png");
+    let source = format!("{path}/{id}");
+    assert_eq!(
+        guest(&public, &source, None, "", 200).await,
+        b"flowchart LR\nA-->B"
+    );
     get(&public, "", &format!("{path}/{other}"), 404).await;
     call(&public, "", "POST", &path, input(), 403).await;
     let revoke = format!("/api/links/{link_id}");
     call(&app, "bob", "DELETE", &revoke, Value::Null, 404).await;
     call(&app, "alice", "DELETE", &revoke, Value::Null, 204).await;
-    get(&public, "", &image, 404).await;
+    get(&public, "", &source, 404).await;
     get(&public, "", &path, 404).await;
     call(
         &app,
         "alice",
         "POST",
         "/api/links",
-        json!({"target":id,"expires":1}),
+        json!({"includeSource":true,"target":id,"expires":1}),
         400,
     )
     .await;
@@ -455,7 +466,7 @@ async fn configured_limits_apply_to_imports_sources_pixels_and_save_bodies() {
 }
 
 #[tokio::test]
-async fn drawio_requires_a_signed_in_iframe_and_is_absent_from_shares() {
+async fn library_drawio_requires_a_signed_in_iframe_and_is_absent_from_shares() {
     let dir = tempdir().unwrap();
     let assets = dir.path().join("static/js");
     std::fs::create_dir_all(&assets).unwrap();
@@ -562,11 +573,11 @@ async fn guest(
 }
 
 #[tokio::test]
-async fn password_covers_info_and_images_and_is_bound_to_one_live_link() {
+async fn password_covers_info_and_source_and_is_bound_to_one_live_link() {
     let dir = tempdir().unwrap();
     let (app, public, state) = setup(dir.path());
     let id = create(&app).await;
-    let input = json!({"target":id,"password":"demo password","description":"  First review  "});
+    let input = json!({"includeSource":true,"target":id,"password":"demo password","description":"  First review  "});
     let share = call(&app, "alice", "POST", "/api/links", input.clone(), 200).await;
     let second = call(&app, "alice", "POST", "/api/links", input, 200).await;
     assert_eq!(share["link"]["protected"], true);
@@ -581,13 +592,13 @@ async fn password_covers_info_and_images_and_is_bound_to_one_live_link() {
         .as_str()
         .unwrap()
         .replace("https://view.test/", "/api/");
-    let preview = format!("{info}/{id}");
+    let source = format!("{info}/{id}");
     let disk = std::fs::read_to_string(dir.path().join("catalog.json")).unwrap();
     assert!(disk.contains("$argon2id$"));
     assert!(!disk.contains(key) && !disk.contains("demo password"));
     let body = json!({"key":key, "password":"demo password"});
     guest(&public, &info, None, "", 401).await;
-    guest(&public, &preview, None, "", 401).await;
+    guest(&public, &source, None, "", 401).await;
     guest(&public, &info, None, "invalid", 401).await;
     guest(
         &public,
@@ -614,10 +625,9 @@ async fn password_covers_info_and_images_and_is_bound_to_one_live_link() {
     let data = guest(&public, &info, None, token, 200).await;
     let data: Value = serde_json::from_slice(&data).unwrap();
     assert_eq!(data["description"], "First review");
-    assert!(
-        guest(&public, &preview, None, token, 200)
-            .await
-            .starts_with(b"\x89PNG")
+    assert_eq!(
+        guest(&public, &source, None, token, 200).await,
+        b"flowchart LR\nA-->B"
     );
     guest(&public, &other, None, token, 401).await;
     guest(&public, &format!("{other}/{id}"), None, token, 401).await;
@@ -630,12 +640,12 @@ async fn password_covers_info_and_images_and_is_bound_to_one_live_link() {
     let revoke = format!("/api/links/{}", share["link"]["id"].as_str().unwrap());
     call(&app, "alice", "DELETE", &revoke, Value::Null, 204).await;
     guest(&public, &info, None, token, 404).await;
-    guest(&public, &preview, None, token, 404).await;
+    guest(&public, &source, None, token, 404).await;
     guest(&public, "/api/unlock", Some(body), "", 404).await;
 }
 
 #[test]
-fn old_links_still_deserialize_as_read_only_and_unprotected() {
+fn old_links_deserialize_without_source_permission() {
     let id = uuid::Uuid::new_v4();
     let old = json!(["alice", id]);
     let grant: store::Grant = serde_json::from_value(old.clone()).unwrap();
@@ -644,6 +654,7 @@ fn old_links_still_deserialize_as_read_only_and_unprotected() {
     let link: store::Link =
         serde_json::from_value(json!({"id":id,"target":id,"expires":null,"created":42})).unwrap();
     assert!(!link.protected);
+    assert!(!link.include_source);
     assert_eq!(link.description, "");
 }
 
@@ -670,9 +681,9 @@ async fn password_limits_and_expiry_apply_to_blueprints() {
     )
     .await;
     for data in [
-        json!({"target":id,"password":"   "}),
-        json!({"target":id,"password":"x".repeat(257)}),
-        json!({"target":id,"description":"x".repeat(501)}),
+        json!({"includeSource":true,"target":id,"password":"   "}),
+        json!({"includeSource":true,"target":id,"password":"x".repeat(257)}),
+        json!({"includeSource":true,"target":id,"description":"x".repeat(501)}),
     ] {
         call(&app, "alice", "POST", "/api/links", data, 400).await;
     }
@@ -681,17 +692,17 @@ async fn password_limits_and_expiry_apply_to_blueprints() {
         "alice",
         "POST",
         "/api/links",
-        json!({"target":group["id"], "password":"password","expires":store::now()+1000}),
+        json!({"includeSource":true,"target":group["id"], "password":"password","expires":store::now()+1000}),
         200,
     )
     .await;
     let key = share["url"].as_str().unwrap().rsplit('/').next().unwrap();
-    let preview = format!("/api/share/{key}/{id}");
+    let source = format!("/api/share/{key}/{id}");
     let body = json!({"key":key,"password":"password"});
     let response = guest(&public, "/api/unlock", Some(body.clone()), "", 200).await;
     let token: Value = serde_json::from_slice(&response).unwrap();
     let token = token["access"].as_str().unwrap();
-    guest(&public, &preview, None, token, 200).await;
+    guest(&public, &source, None, token, 200).await;
     for _ in 0..8 {
         guest(
             &public,
@@ -710,6 +721,177 @@ async fn password_limits_and_expiry_apply_to_blueprints() {
             Ok(())
         })
         .unwrap();
-    guest(&public, &preview, None, token, 404).await;
+    guest(&public, &source, None, token, 404).await;
     guest(&public, "/api/unlock", Some(body), "", 404).await;
+}
+
+#[tokio::test]
+async fn retired_previews_never_grant_source_access_or_remove_library_content() {
+    let dir = tempdir().unwrap();
+    let (app, public, state) = setup(dir.path());
+    let id = create(&app).await;
+    let group = call(
+        &app,
+        "alice",
+        "POST",
+        "/api/blueprints",
+        json!({"title":"Design","members":[id],"revision":0}),
+        200,
+    )
+    .await;
+    // Old clients that only offered PNGs must refresh before creating a link.
+    call(
+        &app,
+        "alice",
+        "POST",
+        "/api/links",
+        json!({"target":id}),
+        400,
+    )
+    .await;
+    let (old, _) = link(&app, &id).await;
+    let (locked, _) = link(&app, group["id"].as_str().unwrap()).await;
+    let (new, new_id) = link(&app, &id).await;
+    drop((app, public, state));
+
+    let catalog = dir.path().join("catalog.json");
+    let mut data: Value = serde_json::from_slice(&std::fs::read(&catalog).unwrap()).unwrap();
+    let key = locked.rsplit('/').next().unwrap();
+    data["grants"][store::digest(key)]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("legacy hash"));
+    let owner = &mut data["users"]["alice"];
+    owner["links"][1]["protected"] = json!(true);
+    for link in &mut owner["links"].as_array_mut().unwrap()[1..] {
+        link.as_object_mut().unwrap().remove("includeSource");
+    }
+    std::fs::write(&catalog, serde_json::to_vec(&data).unwrap()).unwrap();
+    for _ in 0..2 {
+        let (app, public, _) = setup(dir.path());
+        for path in [&old, &locked] {
+            guest(&public, path, None, "", 404).await;
+            guest(&public, &format!("{path}/{id}"), None, "", 404).await;
+        }
+        let lib = get(&app, "alice", "/api/library", 200).await;
+        let lib = &lib["library"];
+        assert_eq!(lib["links"].as_array().unwrap().len(), 1);
+        assert_eq!(lib["links"][0]["id"], new_id);
+        assert_eq!(lib["blueprints"][0], group);
+        assert_eq!(lib["diagrams"], data["users"]["alice"]["diagrams"]);
+        assert_eq!(
+            get(&app, "alice", &format!("/api/preview/{id}"), 200).await,
+            "png"
+        );
+        assert_eq!(
+            guest(&public, &format!("{new}/{id}"), None, "", 200).await,
+            b"flowchart LR\nA-->B"
+        );
+        let saved: Value = serde_json::from_slice(&std::fs::read(&catalog).unwrap()).unwrap();
+        assert_eq!(saved["grants"].as_object().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn even_the_owner_cannot_write_from_a_shared_page() {
+    let dir = tempdir().unwrap();
+    let (app, public, _) = setup(dir.path());
+    let id = create(&app).await;
+    let (path, _) = link(&app, &id).await;
+    let source = format!("{path}/{id}");
+    let res = public
+        .clone()
+        .oneshot(Request::get(&source).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.headers()["content-type"], "application/octet-stream");
+    assert_eq!(res.headers()["content-disposition"], "attachment");
+    assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(res.headers()["cache-control"], "private, no-store");
+    let mut update = input();
+    update["id"] = json!(id);
+    update["revision"] = json!(1);
+    update["source"] = json!("changed");
+    for (router, url, expected) in [
+        (&public, source.as_str(), 405),
+        (&public, "/api/diagrams", 404),
+        (&app, "/api/diagrams", 403),
+    ] {
+        let req = Request::post(url)
+            .header("origin", "https://view.test")
+            .header("cookie", "multigram_session=alice")
+            .header("content-type", "application/json")
+            .body(Body::from(update.to_string()))
+            .unwrap();
+        assert_eq!(
+            router.clone().oneshot(req).await.unwrap().status().as_u16(),
+            expected
+        );
+    }
+    let file = get(&app, "alice", &format!("/api/diagrams/{id}"), 200).await;
+    assert_eq!(file["diagram"]["revision"], 1);
+    assert_eq!(file["source"], input()["source"]);
+}
+
+#[tokio::test]
+async fn shares_use_the_bundled_sandbox_and_never_serve_the_owner_entry() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for subdir in ["static/js", "library", "excalidraw/fonts"] {
+        std::fs::create_dir_all(root.join(subdir)).unwrap();
+    }
+    for (file, body) in [
+        ("index.html", "owner"),
+        ("share.html", "share"),
+        ("static/js/app.min.js", "script"),
+        ("library/app.js", "library"),
+        ("excalidraw/fonts/test.woff2", "font"),
+    ] {
+        std::fs::write(root.join(file), body).unwrap();
+    }
+    let dir_arg = root.to_str().unwrap();
+    let (library, public, _) = setup_with_args(
+        root,
+        &["--web-dir", dir_arg, "--drawio-url", "https://custom.test/"],
+    );
+    for path in [
+        "/",
+        "/library/app.js",
+        "/drawio/editor",
+        "/editor/drawio/editor",
+        "/excalidraw/fonts/test.woff2",
+    ] {
+        get(&public, "alice", path, 404).await;
+    }
+    get(&library, "alice", "/library/app.js", 200).await;
+    assert_eq!(guest(&public, "/share/fake", None, "", 200).await, b"share");
+    assert_eq!(
+        guest(
+            &public,
+            "/editor/excalidraw/fonts/test.woff2",
+            None,
+            "",
+            200
+        )
+        .await,
+        b"font"
+    );
+    assert_eq!(
+        guest(&public, "/editor/drawio/js/app.min.js", None, "", 200).await,
+        b"script"
+    );
+    let res = public
+        .oneshot(
+            Request::get("/editor/drawio/editor")
+                .header("sec-fetch-dest", "iframe")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let policy = res.headers()["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("https://view.test/editor/drawio/"));
+    assert!(policy.contains("frame-ancestors 'self'"));
+    assert!(!policy.contains("custom.test") && !policy.contains("allow-same-origin"));
 }

@@ -6,6 +6,7 @@
 !web/
 web/**
 !web/index.html
+!web/share.html
 !web/tsconfig.json
 !web/vite.config.ts
 !web/copy-fonts.mjs

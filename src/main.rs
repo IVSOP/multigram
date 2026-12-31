@@ -129,19 +129,19 @@ impl Config {
                     && editor.origin() != self.public_url.origin(),
                 "An external draw.io editor must have its own origin"
             );
-        } else {
-            ensure!(
-                self.drawio_dir.join("index.html").is_file()
-                    && self.drawio_dir.join("static/js/app.min.js").is_file(),
-                "Missing bundled draw.io assets. Build the drawio-assets target or set DRAWIO_DIR"
-            );
         }
+        // Public links always use the local sandbox, even if the owner chose an external editor.
+        ensure!(
+            self.drawio_dir.join("index.html").is_file()
+                && self.drawio_dir.join("static/js/app.min.js").is_file(),
+            "Missing bundled draw.io assets. Build the drawio-assets target or set DRAWIO_DIR"
+        );
         ensure!(
             !self.oidc_client_secret.trim().is_empty() && !self.oidc_client_id.trim().is_empty(),
             "Missing OIDC credentials"
         );
         ensure!(
-            self.web_dir.join("index.html").is_file(),
+            self.web_dir.join("index.html").is_file() && self.web_dir.join("share.html").is_file(),
             "Build the frontend or set WEB_DIR"
         );
         Ok(())

@@ -18,13 +18,14 @@
 		method GET HEAD
 		path_regexp ^/share/[0-9a-f]{64}$
 	}
-	@preview {
+	@source {
 		method GET HEAD
 		path_regexp ^/api/share/[0-9a-f]{64}(/[0-9a-f-]{36})?$
 	}
 	@assets {
 		method GET HEAD
-		path /assets/index-*.js /assets/index-*.css /assets/inter-*.woff2
+		# The owner entry point lives under /library on the private listener.
+		path /assets/* /editor/excalidraw/fonts/* /editor/drawio/*
 	}
 	@unlock {
 		method POST
@@ -36,7 +37,7 @@
 	handle @viewer {
 		import share_backend
 	}
-	handle @preview {
+	handle @source {
 		import share_backend
 	}
 	handle @assets {
