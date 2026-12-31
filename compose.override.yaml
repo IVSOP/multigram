@@ -1,0 +1,108 @@
+# Loaded automatically by "docker compose up". Explicit -f deployments skip it.
+name: multigram-dev
+services:
+  web-build:
+    image: &node node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+    working_dir: /web
+    volumes: &web-files
+      - ./web/src:/web/src:ro
+      - ./web/package.json:/web/package.json:ro
+      - ./web/package-lock.json:/web/package-lock.json:ro
+      - ./web/index.html:/web/index.html:ro
+      - ./web/vite.config.ts:/web/vite.config.ts:ro
+      - ./web/tsconfig.json:/web/tsconfig.json:ro
+      - ./web/copy-fonts.mjs:/web/copy-fonts.mjs:ro
+      - modules:/web/node_modules
+      - npm-cache:/root/.npm
+      - assets:/web/dist
+    command: sh -ec "npm ci --prefer-offline --no-audit --no-fund && npm run build"
+
+  multigram: !override
+    build:
+      context: .
+      target: dev
+    working_dir: /app
+    init: true
+    # Compile with access to the build caches, then write diagrams as the host directory owner.
+    command:
+      - sh
+      - -ec
+      - |
+        cargo build --locked
+        if [ "$$(stat -c %u /data)" = 0 ]; then chown 1000:1000 /data; fi
+        exec setpriv --reuid="$$(stat -c %u /data)" --regid="$$(stat -c %g /data)" --clear-groups /app/target/debug/multigram
+    depends_on:
+      web-build:
+        condition: service_completed_successfully
+    environment:
+      APP_URL: &dev-origin http://127.0.0.1:5173
+      PUBLIC_URL: ${DEV_PUBLIC_URL:-http://127.0.0.1:8081}
+      DRAWIO_URL:
+      OIDC_ISSUER: http://127.0.0.1:5556/dex
+      OIDC_CLIENT_ID: multigram-dev
+      OIDC_CLIENT_SECRET: multigram-dev-secret
+      RUST_LOG:
+      LISTEN: 0.0.0.0:8080
+      SHARE_LISTEN: 0.0.0.0:8081
+      DATA_DIR: /data
+      MAX_DIAGRAM_MIB:
+      MAX_PREVIEW_MIB:
+      MAX_SAVE_REQUEST_MIB:
+    volumes:
+      - ./src:/app/src:ro
+      - ./Cargo.toml:/app/Cargo.toml:ro
+      - ./Cargo.lock:/app/Cargo.lock:ro
+      - assets:/app/web/dist:ro
+      - registry:/usr/local/cargo/registry
+      - target:/app/target
+      - ./data:/data
+    ports:
+      - "127.0.0.1:5556:5556"
+    networks: [default, backend]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 2s
+      start_period: 10m
+      retries: 5
+    develop:
+      watch:
+        - action: restart
+          path: ./src
+
+  # Dex and Rust must see the same issuer URL as the browser.
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    network_mode: service:multigram
+    entrypoint: ["dex", "serve", "/etc/dex/dev.yaml"]
+    volumes:
+      - ./dev/dex.yaml:/etc/dex/dev.yaml:ro
+
+  web:
+    image: *node
+    working_dir: /web
+    environment:
+      DEV_API_URL: http://multigram:8080
+      VITE_DEV_ORIGIN: *dev-origin
+    volumes: *web-files
+    command: npm run dev -- --host 0.0.0.0 --strictPort
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      multigram:
+        condition: service_healthy
+      dex:
+        condition: service_started
+
+  public-proxy:
+    restart: "no"
+    depends_on:
+      multigram:
+        condition: service_healthy
+
+volumes:
+  modules:
+  npm-cache:
+  assets:
+  registry:
+  target:

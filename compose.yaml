@@ -1,0 +1,43 @@
+name: multigram
+services:
+  multigram:
+    build: .
+    restart: unless-stopped
+    environment:
+      - APP_URL=${APP_URL:-http://127.0.0.1:8080}
+      - PUBLIC_URL=${PUBLIC_URL:-http://127.0.0.1:8081}
+      - DRAWIO_URL
+      - OIDC_ISSUER
+      - OIDC_CLIENT_ID
+      - OIDC_CLIENT_SECRET
+      - RUST_LOG
+      - MAX_DIAGRAM_MIB
+      - MAX_PREVIEW_MIB
+      - MAX_SAVE_REQUEST_MIB
+    volumes:
+      - ${DATA_PATH:-./data}:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [default, backend]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  public-proxy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    ports:
+      - "127.0.0.1:8081:3000"
+    networks: [backend, shares]
+    depends_on: [multigram]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+networks:
+  backend:
+    internal: true
+  shares:

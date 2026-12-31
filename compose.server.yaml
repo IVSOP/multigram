@@ -1,0 +1,31 @@
+# Overlay for the private Traefik network and public Cloudflare Tunnel.
+services:
+  multigram:
+    environment:
+      APP_URL: ${APP_URL:-https://${APP_HOST:-multigram.server.ivsop.dev}}
+      PUBLIC_URL: ${PUBLIC_URL:-https://diagrams.ivsop.dev}
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://auth.server.ivsop.dev/application/o/multigram/}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-server-multigram}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Set OIDC_CLIENT_SECRET}
+    ports: !reset []
+    networks: [proxy]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: proxy
+      traefik.http.routers.multigram.rule: "Host(`${APP_HOST:-multigram.server.ivsop.dev}`)"
+      traefik.http.services.multigram.loadbalancer.server.port: "8080"
+  public-proxy:
+    ports: !reset []
+  tunnel:
+    image: cloudflare/cloudflared:2026.10.7@sha256:4955524aeaa379e154023d5a027c250f7b35041a2e7e950cf13f144bc9b9c5ba
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${MULTIGRAM_TUNNEL_TOKEN:?Set MULTIGRAM_TUNNEL_TOKEN}
+    depends_on:
+      public-proxy:
+        condition: service_healthy
+    networks: [shares]
+    restart: unless-stopped
+networks:
+  proxy:
+    external: true

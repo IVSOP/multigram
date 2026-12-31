@@ -1,0 +1,24 @@
+# Test identities for the loopback-only Compose stack.
+issuer: http://127.0.0.1:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+staticClients:
+  - id: multigram-dev
+    name: Multigram development
+    secret: multigram-dev-secret
+    redirectURIs:
+      - http://127.0.0.1:5173/auth/callback
+enablePasswordDB: true
+staticPasswords:
+  - email: alice@example.test
+    username: Alice
+    userID: 8dec1f73-0112-406c-8e03-3858b37ab801
+    hash: &test-password '$2y$10$A7nivUV0ADOU5LkIjj2at.A85ncvWVcDnm/cc4Nri/mO5TedyLoG6'
+  - email: bob@example.test
+    username: Bob
+    userID: b6e511c0-da09-42a8-977e-56792902b2d8
+    hash: *test-password
