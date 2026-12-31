@@ -1,7 +1,7 @@
 name: multigram
 services:
   multigram:
-    build: .
+    image: ghcr.io/ivsop/multigram:latest
     restart: unless-stopped
     environment:
       - APP_URL=${APP_URL:-http://127.0.0.1:8080}
