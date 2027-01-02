@@ -9,11 +9,21 @@ use serde_json::{Value, json};
 use tempfile::tempdir;
 use tower::ServiceExt;
 
+mod oidc;
+
 fn setup(dir: &std::path::Path) -> (Router, Router, Shared) {
     setup_with_args(dir, &[])
 }
 
 fn setup_with_args(dir: &std::path::Path, args: &[&str]) -> (Router, Router, Shared) {
+    setup_with_issuer(dir, args, "https://issuer.test/")
+}
+
+fn setup_with_issuer(
+    dir: &std::path::Path,
+    args: &[&str],
+    issuer: &str,
+) -> (Router, Router, Shared) {
     let cfg = Config::parse_from(
         [
             "multigram",
@@ -24,7 +34,7 @@ fn setup_with_args(dir: &std::path::Path, args: &[&str]) -> (Router, Router, Sha
             "--drawio-dir",
             dir.to_str().unwrap(),
             "--oidc-issuer",
-            "https://issuer.test/",
+            issuer,
             "--oidc-client-id",
             "test",
             "--oidc-client-secret",
@@ -43,9 +53,13 @@ fn setup_with_args(dir: &std::path::Path, args: &[&str]) -> (Router, Router, Sha
     for user in ["alice", "bob"] {
         state.auth.sessions.insert(
             user.into(),
-            auth::User {
-                id: user.into(),
-                name: user.into(),
+            auth::Session {
+                user: auth::User {
+                    id: user.into(),
+                    name: user.into(),
+                },
+                provider_sid: None,
+                logout_url: None,
             },
         );
     }

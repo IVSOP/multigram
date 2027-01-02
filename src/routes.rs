@@ -77,6 +77,14 @@ pub fn routers(app: Shared) -> (Router, Router) {
         None => common(library, "'self'".into(), &app.cfg.app_url)
             .merge(drawio::router(&app, drawio::Scope::Library)),
     };
+    // Authenticated by the provider's signed logout token, never browser
+    // cookies. Keep it outside the browser Origin check on the private port.
+    let library = library.route(
+        "/auth/backchannel-logout",
+        post(auth::backchannel::logout)
+            .layer(DefaultBodyLimit::max(16 * 1024))
+            .with_state(app.clone()),
+    );
     (
         logging::requests(library, "private"),
         logging::requests(

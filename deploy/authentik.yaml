@@ -14,6 +14,8 @@ entries:
       grant_types: [authorization_code]
       client_id: server-multigram
       signing_key: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+      logout_method: backchannel
+      logout_uri: https://multigram.server.ivsop.dev/auth/backchannel-logout
       sub_mode: user_uuid
       issuer_mode: per_provider
       include_claims_in_id_token: true

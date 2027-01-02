@@ -88,9 +88,13 @@ function App() {
       batch={batch}
       setBatch={setBatch}
       logout={async () => {
-        const r = await fetch('/auth/logout', { method: 'POST' })
-        if (r.ok) setHome(null)
-        else setError('Could not sign out')
+        try {
+          const endpoint = await api<string | null>('/auth/logout', undefined, 'POST')
+          setHome(null)
+          if (endpoint) window.location.replace(endpoint)
+        } catch {
+          setError('Could not sign out')
+        }
       }}
     />
   )
